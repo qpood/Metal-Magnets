@@ -114,8 +114,12 @@ const SHOWCASE_STAGES = [
 ];
 
 export default function App() {
-  // Default to deep ocean gilded dark mode as requested, with seamless pearl light mode toggle
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [isMobileLayout, setIsMobileLayout] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 900px)').matches
+      : false
+  );
   const [finish, setFinish] = useState<FinishId>('gilded-abyss');
   const [edition, setEdition] = useState<EditionId>('giftbox');
   const [activeStage, setActiveStage] = useState<number>(0);
@@ -134,10 +138,12 @@ export default function App() {
   const vitrineRef = useRef<HTMLDivElement | null>(null);
   const shadowRef = useRef<HTMLDivElement | null>(null);
   const showcaseRef = useRef<HTMLElement | null>(null);
+  const mobileCarouselRef = useRef<HTMLDivElement | null>(null);
   const frameRefs = useRef<(HTMLElement | null)[]>([]);
   const bentoGridRef = useRef<HTMLDivElement | null>(null);
   const compWrapRef = useRef<HTMLDivElement | null>(null);
   const isDraggingRef = useRef<boolean>(false);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const stageIdxRef = useRef<number>(0);
   const stageTimerRef = useRef<number | null>(null);
   const checkoutTimerRef = useRef<number | null>(null);
@@ -148,19 +154,47 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        theme === 'dark' ? '#070c14' : '#f4f6f9'
+      );
+    }
   }, [theme]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 900px)');
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsMobileLayout(e.matches);
+    };
+    setIsMobileLayout(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [drawerOpen]);
 
   useEffect(() => {
     const prefersReduced = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
     ).matches;
+    const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
 
     const cleanupHeroGl = initHeroCanvas(heroCanvasRef.current);
     const cleanupSpecsGl = initSpecsCanvas(specsCanvasRef.current);
 
     let lenis: InstanceType<typeof Lenis> | null = null;
     let lenisTicker: ((time: number) => void) | null = null;
-    if (!prefersReduced) {
+    // Use native smooth momentum scrolling on mobile/touch viewports to avoid iOS/Android jitter
+    if (!prefersReduced && !isMobileLayout && !isTouchDevice) {
       lenis = new Lenis({
         duration: 1.05,
         easing: (t: number) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
@@ -184,7 +218,7 @@ export default function App() {
 
     const heroStage = heroStageRef.current;
     const onHeroMove = (e: PointerEvent) => {
-      if (!heroStage) return;
+      if (!heroStage || e.pointerType === 'touch') return;
       const rect = heroStage.getBoundingClientRect();
       const nx = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
       const ny = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
@@ -210,7 +244,13 @@ export default function App() {
       }
     };
 
-    if (heroStage && tiltWrapRef.current && !prefersReduced) {
+    if (
+      heroStage &&
+      tiltWrapRef.current &&
+      !prefersReduced &&
+      !isMobileLayout &&
+      !isTouchDevice
+    ) {
       heroStage.addEventListener('pointermove', onHeroMove);
       heroStage.addEventListener('pointerleave', onHeroLeave);
       tiltTicker = () => {
@@ -233,54 +273,57 @@ export default function App() {
     const gsapCtx = gsap.context(() => {
       if (prefersReduced) return;
 
-      const frames = frameRefs.current.filter(
-        (el): el is HTMLElement => el !== null
-      );
-      if (showcaseRef.current && frames.length === 4) {
-        const tl = gsap.timeline({
-          scrollTrigger: {
-            trigger: showcaseRef.current,
-            start: 'top top',
-            end: '+=280%',
-            pin: true,
-            scrub: 0.65,
-            onUpdate: (self: { progress: number }) => {
-              const t = self.progress * 3.5;
-              let nextIdx = 0;
-              if (t >= 3.07) nextIdx = 3;
-              else if (t >= 2.02) nextIdx = 2;
-              else if (t >= 0.97) nextIdx = 1;
+      // Desktop pinned 4-stage wipe showcase (mobile uses native touch-snap carousel)
+      if (!isMobileLayout) {
+        const frames = frameRefs.current.filter(
+          (el): el is HTMLElement => el !== null
+        );
+        if (showcaseRef.current && frames.length === 4) {
+          const tl = gsap.timeline({
+            scrollTrigger: {
+              trigger: showcaseRef.current,
+              start: 'top top',
+              end: '+=280%',
+              pin: true,
+              scrub: 0.65,
+              onUpdate: (self: { progress: number }) => {
+                const t = self.progress * 3.5;
+                let nextIdx = 0;
+                if (t >= 3.07) nextIdx = 3;
+                else if (t >= 2.02) nextIdx = 2;
+                else if (t >= 0.97) nextIdx = 1;
 
-              if (nextIdx !== stageIdxRef.current) {
-                stageIdxRef.current = nextIdx;
-                setCaptionBlur(true);
-                if (stageTimerRef.current !== null) {
-                  window.clearTimeout(stageTimerRef.current);
+                if (nextIdx !== stageIdxRef.current) {
+                  stageIdxRef.current = nextIdx;
+                  setCaptionBlur(true);
+                  if (stageTimerRef.current !== null) {
+                    window.clearTimeout(stageTimerRef.current);
+                  }
+                  stageTimerRef.current = window.setTimeout(() => {
+                    stageTimerRef.current = null;
+                    setActiveStage(nextIdx);
+                    setCaptionBlur(false);
+                  }, 100);
                 }
-                stageTimerRef.current = window.setTimeout(() => {
-                  stageTimerRef.current = null;
-                  setActiveStage(nextIdx);
-                  setCaptionBlur(false);
-                }, 100);
-              }
+              },
             },
-          },
-        });
+          });
 
-        const wipeStarts = [0.25, 1.3, 2.35];
-        frames.forEach((frame, i) => {
-          if (i === 0) return;
-          tl.fromTo(
-            frame,
-            { clipPath: 'inset(0 0 0 100%)' },
-            { clipPath: 'inset(0 0 0 0%)', ease: 'none', duration: 0.8 },
-            wipeStarts[i - 1]
-          );
-        });
-        tl.set({}, {}, 3.5);
+          const wipeStarts = [0.25, 1.3, 2.35];
+          frames.forEach((frame, i) => {
+            if (i === 0) return;
+            tl.fromTo(
+              frame,
+              { clipPath: 'inset(0 0 0 100%)' },
+              { clipPath: 'inset(0 0 0 0%)', ease: 'none', duration: 0.8 },
+              wipeStarts[i - 1]
+            );
+          });
+          tl.set({}, {}, 3.5);
+        }
       }
 
-      if (bentoGridRef.current) {
+      if (bentoGridRef.current && !isMobileLayout) {
         gsap.from('.reveal-tile', {
           y: 26,
           scale: 0.97,
@@ -316,7 +359,7 @@ export default function App() {
       heroStage?.removeEventListener('pointermove', onHeroMove);
       heroStage?.removeEventListener('pointerleave', onHeroLeave);
     };
-  }, []);
+  }, [isMobileLayout]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -330,6 +373,21 @@ export default function App() {
 
   const selectStage = (idx: number) => {
     stageIdxRef.current = idx;
+    if (isMobileLayout) {
+      setActiveStage(idx);
+      const track = mobileCarouselRef.current;
+      if (track) {
+        const card = track.children[idx] as HTMLElement | undefined;
+        if (card) {
+          track.scrollTo({
+            left: card.offsetLeft - track.offsetLeft,
+            behavior: 'smooth',
+          });
+        }
+      }
+      return;
+    }
+
     setCaptionBlur(true);
     if (stageTimerRef.current !== null) {
       window.clearTimeout(stageTimerRef.current);
@@ -346,27 +404,76 @@ export default function App() {
     });
   };
 
+  const handleMobileCarouselScroll = () => {
+    const track = mobileCarouselRef.current;
+    if (!track || track.children.length === 0) return;
+    const firstCard = track.children[0] as HTMLElement;
+    const stride = firstCard.offsetWidth + 14;
+    if (stride <= 0) return;
+    const idx = Math.max(
+      0,
+      Math.min(SHOWCASE_STAGES.length - 1, Math.round(track.scrollLeft / stride))
+    );
+    if (idx !== stageIdxRef.current) {
+      stageIdxRef.current = idx;
+      setActiveStage(idx);
+    }
+  };
+
   const updateSplit = (pct: number, animate: boolean) => {
     const clamped = Math.max(0, Math.min(100, pct));
     setSplitAnimate(animate);
     setSplitPct(clamped);
   };
 
-  const handleCompPointerDown = (e: {
-    currentTarget: HTMLDivElement;
+  const handleHandlePointerDown = (e: {
+    stopPropagation: () => void;
     pointerId: number;
     clientX: number;
   }) => {
+    e.stopPropagation();
     isDraggingRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
+    const wrap = compWrapRef.current;
+    if (!wrap) return;
+    wrap.setPointerCapture(e.pointerId);
+    const rect = wrap.getBoundingClientRect();
     updateSplit(((e.clientX - rect.left) / rect.width) * 100, false);
+  };
+
+  const handleCompPointerDown = (e: {
+    currentTarget: HTMLDivElement;
+    pointerId: number;
+    pointerType: string;
+    clientX: number;
+    clientY: number;
+  }) => {
+    if (e.pointerType === 'mouse') {
+      isDraggingRef.current = true;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const rect = e.currentTarget.getBoundingClientRect();
+      updateSplit(((e.clientX - rect.left) / rect.width) * 100, false);
+    } else {
+      touchStartRef.current = { x: e.clientX, y: e.clientY };
+    }
   };
 
   const handleCompPointerMove = (e: {
     currentTarget: HTMLDivElement;
+    pointerId: number;
     clientX: number;
+    clientY: number;
   }) => {
+    if (!isDraggingRef.current && touchStartRef.current) {
+      const dx = Math.abs(e.clientX - touchStartRef.current.x);
+      const dy = Math.abs(e.clientY - touchStartRef.current.y);
+      if (dx > 8 && dx > dy * 1.2) {
+        isDraggingRef.current = true;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } else if (dy > 10) {
+        touchStartRef.current = null;
+        return;
+      }
+    }
     if (!isDraggingRef.current) return;
     const rect = e.currentTarget.getBoundingClientRect();
     updateSplit(((e.clientX - rect.left) / rect.width) * 100, false);
@@ -374,6 +481,7 @@ export default function App() {
 
   const handleCompPointerUp = () => {
     isDraggingRef.current = false;
+    touchStartRef.current = null;
   };
 
   const selectFinish = (nextFinish: FinishId) => {
@@ -475,8 +583,8 @@ export default function App() {
           >
             <svg
               className="brand-mark"
-              width="22"
-              height="22"
+              width="20"
+              height="20"
               viewBox="0 0 24 24"
               fill="none"
               aria-hidden="true"
@@ -671,7 +779,7 @@ export default function App() {
       </header>
 
       <main>
-        {/* SECTION 1: Asymmetric Split Hero */}
+        {/* SECTION 1: Product-First Mobile Hero / Asymmetric Desktop Hero */}
         <section id="hero" className="hero">
           <canvas
             ref={heroCanvasRef}
@@ -696,10 +804,10 @@ export default function App() {
               </p>
 
               <div className="hero-actions">
-                <a href="#order" className="btn btn-primary">
+                <a href="#order" className="btn btn-primary hero-cta-primary">
                   立即定制选购
                 </a>
-                <a href="#showcase" className="btn btn-ghost">
+                <a href="#showcase" className="btn btn-ghost hero-cta-secondary">
                   浏览藏品展厅
                   <svg
                     width="16"
@@ -801,47 +909,48 @@ export default function App() {
           </div>
         </section>
 
-        {/* SECTION 2: Pinned 4-Stage Environmental Showcase */}
-        <section id="showcase" ref={showcaseRef} className="showcase-pin">
-          <div className="showcase-viewport" id="showcase-viewport">
-            <div className="showcase-frames" id="showcase-frames">
-              {SHOWCASE_STAGES.map((stage, i) => (
-                <figure
-                  key={stage.title}
-                  ref={(el: HTMLElement | null) => {
-                    frameRefs.current[i] = el;
-                  }}
-                  className={`showcase-frame${i === 0 ? ' is-active' : ''}`}
-                  data-index={i}
-                >
-                  <img
-                    src={stage.src}
-                    alt={stage.alt}
-                    className="showcase-img"
-                    referrerPolicy="no-referrer"
-                  />
-                </figure>
-              ))}
-            </div>
-
-            <div className="showcase-hud">
-              <div
-                className={`showcase-caption${captionBlur ? ' is-blurring' : ''}`}
-                id="showcase-caption"
-              >
-                <span className="caption-index">
-                  {SHOWCASE_STAGES[activeStage].index}
-                </span>
-                <h2 className="caption-title" id="caption-title">
-                  {SHOWCASE_STAGES[activeStage].title}
-                </h2>
-                <p className="caption-sub" id="caption-sub">
-                  {SHOWCASE_STAGES[activeStage].sub}
-                </p>
+        {/* SECTION 2: Adaptive Showcase — Native Swipe Carousel on Mobile / Pinned Wipe on Desktop */}
+        {isMobileLayout ? (
+          <section id="showcase" className="mobile-showcase-section">
+            <div className="container">
+              <div className="mobile-showcase-header">
+                <div className="meta-kicker">
+                  <span>四幕藏品展厅</span>
+                  <span className="meta-sep" aria-hidden="true">
+                    ·
+                  </span>
+                  <span>左右滑动浏览</span>
+                </div>
+                <h2 className="section-title">近观深海工艺</h2>
               </div>
 
               <div
-                className="showcase-dots"
+                className="mobile-carousel-track"
+                ref={mobileCarouselRef}
+                onScroll={handleMobileCarouselScroll}
+                aria-label="四幕藏品展厅滑动轮播"
+              >
+                {SHOWCASE_STAGES.map((stage) => (
+                  <article key={stage.title} className="mobile-carousel-card">
+                    <div className="mobile-carousel-media">
+                      <img
+                        src={stage.src}
+                        alt={stage.alt}
+                        className="mobile-carousel-img"
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                    <div className="mobile-carousel-body">
+                      <span className="caption-index">{stage.index}</span>
+                      <h3 className="mobile-carousel-title">{stage.title}</h3>
+                      <p className="mobile-carousel-sub">{stage.sub}</p>
+                    </div>
+                  </article>
+                ))}
+              </div>
+
+              <div
+                className="mobile-showcase-dots"
                 role="tablist"
                 aria-label="展厅幕次切换"
               >
@@ -851,15 +960,78 @@ export default function App() {
                     type="button"
                     role="tab"
                     aria-selected={activeStage === i}
-                    className={`stage-dot${activeStage === i ? ' is-active' : ''}`}
+                    className={`mobile-dot-btn${
+                      activeStage === i ? ' is-active' : ''
+                    }`}
                     aria-label={`第 ${i + 1} 幕：${stage.title}`}
                     onClick={() => selectStage(i)}
-                  />
+                  >
+                    <span className="mobile-dot-bar" />
+                  </button>
                 ))}
               </div>
             </div>
-          </div>
-        </section>
+          </section>
+        ) : (
+          <section id="showcase" ref={showcaseRef} className="showcase-pin">
+            <div className="showcase-viewport" id="showcase-viewport">
+              <div className="showcase-frames" id="showcase-frames">
+                {SHOWCASE_STAGES.map((stage, i) => (
+                  <figure
+                    key={stage.title}
+                    ref={(el: HTMLElement | null) => {
+                      frameRefs.current[i] = el;
+                    }}
+                    className={`showcase-frame${i === 0 ? ' is-active' : ''}`}
+                    data-index={i}
+                  >
+                    <img
+                      src={stage.src}
+                      alt={stage.alt}
+                      className="showcase-img"
+                      referrerPolicy="no-referrer"
+                    />
+                  </figure>
+                ))}
+              </div>
+
+              <div className="showcase-hud">
+                <div
+                  className={`showcase-caption${captionBlur ? ' is-blurring' : ''}`}
+                  id="showcase-caption"
+                >
+                  <span className="caption-index">
+                    {SHOWCASE_STAGES[activeStage].index}
+                  </span>
+                  <h2 className="caption-title" id="caption-title">
+                    {SHOWCASE_STAGES[activeStage].title}
+                  </h2>
+                  <p className="caption-sub" id="caption-sub">
+                    {SHOWCASE_STAGES[activeStage].sub}
+                  </p>
+                </div>
+
+                <div
+                  className="showcase-dots"
+                  role="tablist"
+                  aria-label="展厅幕次切换"
+                >
+                  {SHOWCASE_STAGES.map((stage, i) => (
+                    <button
+                      key={stage.title}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeStage === i}
+                      className={`stage-dot${activeStage === i ? ' is-active' : ''}`}
+                      aria-label={`第 ${i + 1} 幕：${stage.title}`}
+                      onClick={() => selectStage(i)}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* SECTION 3: Interactive Daylight vs Night Glow Comparison Slider */}
         <section id="light" className="light-section">
@@ -917,11 +1089,12 @@ export default function App() {
                 aria-valuemax={100}
                 aria-valuenow={Math.round(splitPct)}
                 style={{
-                  left: `clamp(22px, ${splitPct}%, calc(100% - 22px))`,
+                  left: `clamp(24px, ${splitPct}%, calc(100% - 24px))`,
                   transition: splitAnimate
                     ? 'left 380ms var(--ease-out)'
                     : 'none',
                 }}
+                onPointerDown={handleHandlePointerDown}
                 onKeyDown={(e) => {
                   if (e.key === 'ArrowLeft') updateSplit(splitPct - 8, true);
                   if (e.key === 'ArrowRight') updateSplit(splitPct + 8, true);
@@ -979,7 +1152,7 @@ export default function App() {
                 <span className="meta-sep" aria-hidden="true">
                   ·
                 </span>
-                <span>拖动体验光影流转</span>
+                <span>拖动或点击切换光影</span>
               </div>
               <h2 className="section-title">日光清透，暗夜鎏金。</h2>
               <p className="section-sub">
@@ -1217,7 +1390,28 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Slide-Over Order Bag Drawer */}
+      {/* Mobile Sticky Thumb-Zone Purchase Bar */}
+      <div
+        className="mobile-buy-bar"
+        aria-label="快捷选购栏"
+        hidden={drawerOpen}
+      >
+        <a href="#order" className="mobile-buy-summary">
+          <span className="mobile-buy-price">¥{activeEdition.price}</span>
+          <span className="mobile-buy-meta">
+            {FINISH_META[finish].name} · {activeEdition.label}
+          </span>
+        </a>
+        <button
+          type="button"
+          className="btn btn-primary mobile-buy-cta"
+          onClick={addToBag}
+        >
+          加入购物袋
+        </button>
+      </div>
+
+      {/* Slide-Over Drawer (Desktop) / Rounded Bottom Sheet (Mobile) */}
       <div
         className="drawer-backdrop"
         id="drawer-backdrop"
@@ -1232,6 +1426,7 @@ export default function App() {
         aria-labelledby="drawer-title"
         hidden={!drawerOpen}
       >
+        <div className="drawer-grab-bar" aria-hidden="true" />
         <div className="drawer-header">
           <h2 id="drawer-title" className="drawer-title">
             购物袋

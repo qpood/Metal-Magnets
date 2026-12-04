@@ -74,9 +74,10 @@ export function initSpecsCanvas(canvas: HTMLCanvasElement | null): () => void {
       ? 'rgba(45, 143, 168, 0.55)'
       : 'rgba(23, 74, 110, 0.45)';
 
-    const cx = w * 0.71;
-    const cy = h * 0.45;
-    const scale = Math.min(w, h) * 0.36;
+    const isCompact = w / (window.devicePixelRatio || 1) < 480;
+    const cx = isCompact ? w * 0.5 : w * 0.71;
+    const cy = isCompact ? h * 0.36 : h * 0.45;
+    const scale = Math.min(w, h) * (isCompact ? 0.27 : 0.36);
 
     if (!prefersReduced) {
       angle += baseSpeed + hoverBoost;
