@@ -3,7 +3,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import Lenis from 'lenis';
 import { initHeroCanvas } from './webgl/heroCanvas';
-import { initSpecsCanvas } from './webgl/specsCanvas';
+import { initSpecsCanvas, type Specs3DController } from './webgl/specsCanvas';
 import heroStudioImg from './assets/images/octopus_hero_studio_1796375497907.jpg';
 import showcaseBasaltImg from './assets/images/octopus_showcase_basalt_1796375499565.jpg';
 import showcaseInteriorImg from './assets/images/octopus_showcase_interior_1796375500212.jpg';
@@ -133,6 +133,7 @@ export default function App() {
 
   const heroCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const specsCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const specs3DRef = useRef<Specs3DController | null>(null);
   const heroStageRef = useRef<HTMLDivElement | null>(null);
   const tiltWrapRef = useRef<HTMLDivElement | null>(null);
   const vitrineRef = useRef<HTMLDivElement | null>(null);
@@ -189,7 +190,11 @@ export default function App() {
     const isTouchDevice = window.matchMedia('(pointer: coarse)').matches;
 
     const cleanupHeroGl = initHeroCanvas(heroCanvasRef.current);
-    const cleanupSpecsGl = initSpecsCanvas(specsCanvasRef.current);
+    const specsController = initSpecsCanvas(
+      specsCanvasRef.current,
+      selectedConfigRef.current.finish
+    );
+    specs3DRef.current = specsController;
 
     let lenis: InstanceType<typeof Lenis> | null = null;
     let lenisTicker: ((time: number) => void) | null = null;
@@ -351,7 +356,8 @@ export default function App() {
         checkoutTimerRef.current = null;
       }
       cleanupHeroGl();
-      cleanupSpecsGl();
+      specsController.dispose();
+      specs3DRef.current = null;
       gsapCtx.revert();
       if (tiltTicker) gsap.ticker.remove(tiltTicker);
       if (lenisTicker) gsap.ticker.remove(lenisTicker);
@@ -487,6 +493,7 @@ export default function App() {
   const selectFinish = (nextFinish: FinishId) => {
     selectedConfigRef.current.finish = nextFinish;
     setFinish(nextFinish);
+    specs3DRef.current?.setFinish(nextFinish);
   };
 
   const selectEdition = (nextEdition: EditionId) => {
@@ -1245,20 +1252,19 @@ export default function App() {
               </article>
 
               <article className="bento-tile bento-bottom reveal-tile">
+                <span className="specs-3d-hint" aria-hidden="true">
+                  360° 拖动赏析
+                </span>
                 <canvas
                   ref={specsCanvasRef}
                   id="specs-gl-canvas"
                   className="specs-canvas"
-                  aria-hidden="true"
+                  aria-label="可 360 度旋转赏析的巨型章鱼深海浮雕 3D 模型"
                 />
                 <div className="bento-footer bento-footer-specs">
-                  <div>
-                    <h3 className="bento-title bento-title-mono">
-                      88 × 58 mm
-                    </h3>
-                    <p className="bento-sub">78 g 锌合金实心压铸 · 强磁隐形背贴</p>
-                  </div>
                   <span className="spec-caption">ATLANTIS · NO.08</span>
+                  <h3 className="bento-title bento-title-mono">88 × 58 mm</h3>
+                  <p className="bento-sub">78 g 锌合金压铸 · 隐形软磁背贴</p>
                 </div>
               </article>
             </div>
